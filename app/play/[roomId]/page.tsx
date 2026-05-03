@@ -186,10 +186,24 @@ export default function RoomPage() {
         }))
 
         if (players.length >= 2) {
-          // Sort by join time → first = white, second = black
+          // Sort by join time
           const sorted = players.sort((a, b) => a.joined_at - b.joined_at)
-          const whitePl = sorted[0]
-          const blackPl = sorted[1]
+          
+          let whitePl, blackPl;
+          
+          // Determine who is white and who is black
+          // Priority 1: If someone explicitly has 'white' or 'black' preference
+          const p1 = sorted[0]
+          const p2 = sorted[1]
+          
+          if (p1.color === 'white' || p2.color === 'black') {
+            whitePl = p1; blackPl = p2;
+          } else if (p1.color === 'black' || p2.color === 'white') {
+            whitePl = p2; blackPl = p1;
+          } else {
+            // Default to join order
+            whitePl = p1; blackPl = p2;
+          }
 
           setGameState(prev => ({
             ...prev,
@@ -198,10 +212,11 @@ export default function RoomPage() {
             status: 'playing'
           }))
 
-          // Assign color if not set via URL
-          if (!colorParam) {
-            setPlayerColor(whitePl.userId === userId ? 'white' : 'black')
-            playerColorRef.current = whitePl.userId === userId ? 'white' : 'black'
+          // Sync player's local color state with the determined roles
+          const myNewColor = whitePl.userId === userId ? 'white' : 'black'
+          if (playerColorRef.current !== myNewColor) {
+            setPlayerColor(myNewColor)
+            playerColorRef.current = myNewColor
           }
 
           showToast('Игра началась!', 'success')
@@ -242,7 +257,7 @@ export default function RoomPage() {
             const { data: prof } = await supabase.from('profiles').select('rating').eq('id', user.id).single()
             if (prof) userRating = prof.rating
           }
-          await channel.track({ username, rating: userRating, joined_at: Date.now() })
+          await channel.track({ username, rating: userRating, color: colorParam, joined_at: Date.now() })
         }
       })
     }

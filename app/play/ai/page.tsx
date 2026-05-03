@@ -21,9 +21,10 @@ function AIGameInner() {
   const { boardTheme, pieceTheme } = useGameTheme()
   const boardColors = BOARD_COLORS[boardTheme]
   const depth = searchParams.get('depth') || '5'
+  const colorParam = searchParams.get('color') as 'white' | 'black' | null
 
   const [game, setGame] = useState(new Chess())
-  const [playerColor] = useState<'white' | 'black'>('white')
+  const [playerColor] = useState<'white' | 'black'>(colorParam || 'white')
   const [moveHistory, setMoveHistory] = useState<string[]>([])
   const [whiteTime, setWhiteTime] = useState(300)
   const [blackTime, setBlackTime] = useState(300)
@@ -103,7 +104,7 @@ function AIGameInner() {
   }, [handleGameOver])
 
   const makeAiMove = useCallback((currentGame: Chess) => {
-    if (!workerRef.current) return
+    if (!workerRef.current || currentGame.isGameOver()) return
     setAiThinking(true)
     
     // Convert depth level to Stockfish depth
@@ -116,6 +117,13 @@ function AIGameInner() {
     workerRef.current.postMessage(`position fen ${currentGame.fen()}`)
     workerRef.current.postMessage(`go depth ${sfDepth}`)
   }, [depth])
+
+  // AI makes first move if player is black
+  useEffect(() => {
+    if (playerColor === 'black' && game.turn() === 'w' && moveHistory.length === 0) {
+      makeAiMove(game)
+    }
+  }, [playerColor, game, moveHistory.length, makeAiMove])
 
   // Timer
   useEffect(() => {
@@ -131,7 +139,7 @@ function AIGameInner() {
   }, [game, gameOver, aiThinking, handleGameOver])
 
   function onDrop(sourceSquare: string, targetSquare: string) {
-    if (gameOver || game.turn() !== 'w' || aiThinking) return false
+    if (gameOver || game.turn() !== playerColor[0] || aiThinking) return false
     try {
       const newGame = new Chess(game.fen())
       const move = newGame.move({ from: sourceSquare as Square, to: targetSquare as Square, promotion: 'q' })
@@ -186,7 +194,7 @@ function AIGameInner() {
   }
 
   function onSquareClick(square: Square) {
-    if (gameOver || game.turn() !== 'w' || aiThinking) return
+    if (gameOver || game.turn() !== playerColor[0] || aiThinking) return
 
     // If we have highlighted squares and click one, try to move
     if (optionSquares[square] && square !== Object.keys(optionSquares).find(s => optionSquares[s].background === 'rgba(255, 255, 0, 0.4)')) {
@@ -198,7 +206,7 @@ function AIGameInner() {
     }
 
     const piece = game.get(square)
-    if (piece && piece.color === 'w') {
+    if (piece && piece.color === playerColor[0]) {
       getMoveOptions(square)
     } else {
       setOptionSquares({})
@@ -231,7 +239,7 @@ function AIGameInner() {
       <div style={{ maxWidth: '1100px', margin: '0 auto', display: 'grid', gridTemplateColumns: '1fr auto', gap: '32px', alignItems: 'start' }}>
         <div>
           {/* AI player bar */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', maxWidth: '560px', borderRadius: '12px', marginBottom: '12px', background: game.turn() === 'b' && !gameOver ? 'rgba(99,102,241,0.08)' : 'rgba(255,255,255,0.02)', border: `1px solid ${game.turn() === 'b' ? 'rgba(99,102,241,0.2)' : 'var(--border)'}`, transition: 'all 0.2s' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', maxWidth: '560px', borderRadius: '12px', marginBottom: '12px', background: game.turn() !== playerColor[0] && !gameOver ? 'rgba(99,102,241,0.08)' : 'rgba(255,255,255,0.02)', border: `1px solid ${game.turn() !== playerColor[0] ? 'rgba(99,102,241,0.2)' : 'var(--border)'}`, transition: 'all 0.2s' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <div style={{ width: '36px', height: '36px', borderRadius: '8px', background: 'rgba(99,102,241,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <Brain size={18} style={{ color: '#6366f1' }} />
@@ -241,8 +249,8 @@ function AIGameInner() {
                 <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{DEPTH_LABELS[depth] || 'Любитель'} {aiThinking ? '• думает...' : ''}</div>
               </div>
             </div>
-            <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '1.4rem', fontWeight: 700, color: timeColor(blackTime), display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Clock size={16} style={{ color: 'var(--text-muted)' }} /> {formatTime(blackTime)}
+            <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '1.4rem', fontWeight: 700, color: timeColor(playerColor === 'white' ? blackTime : whiteTime), display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Clock size={16} style={{ color: 'var(--text-muted)' }} /> {formatTime(playerColor === 'white' ? blackTime : whiteTime)}
             </div>
           </div>
 
@@ -262,13 +270,13 @@ function AIGameInner() {
           </div>
 
           {/* Player bar */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', maxWidth: '560px', borderRadius: '12px', marginTop: '12px', background: game.turn() === 'w' && !gameOver ? 'rgba(99,102,241,0.08)' : 'rgba(255,255,255,0.02)', border: `1px solid ${game.turn() === 'w' ? 'rgba(99,102,241,0.2)' : 'var(--border)'}`, transition: 'all 0.2s' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', maxWidth: '560px', borderRadius: '12px', marginTop: '12px', background: game.turn() === playerColor[0] && !gameOver ? 'rgba(99,102,241,0.08)' : 'rgba(255,255,255,0.02)', border: `1px solid ${game.turn() === playerColor[0] ? 'rgba(99,102,241,0.2)' : 'var(--border)'}`, transition: 'all 0.2s' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <div style={{ width: '10px', height: '10px', borderRadius: '50%', background: '#f0d9b5', border: '2px solid rgba(255,255,255,0.2)' }} />
+              <div style={{ width: '10px', height: '10px', borderRadius: '50%', background: playerColor === 'white' ? '#f0d9b5' : '#1a1a1a', border: '2px solid rgba(255,255,255,0.2)' }} />
               <div style={{ fontWeight: 600 }}>Вы</div>
             </div>
-            <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '1.4rem', fontWeight: 700, color: timeColor(whiteTime), display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Clock size={16} style={{ color: 'var(--text-muted)' }} /> {formatTime(whiteTime)}
+            <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '1.4rem', fontWeight: 700, color: timeColor(playerColor === 'white' ? whiteTime : blackTime), display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Clock size={16} style={{ color: 'var(--text-muted)' }} /> {formatTime(playerColor === 'white' ? whiteTime : blackTime)}
             </div>
           </div>
         </div>

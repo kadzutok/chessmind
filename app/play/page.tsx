@@ -20,6 +20,7 @@ export default function PlayPage() {
   const [matchmaking, setMatchmaking] = useState(false)
   const [matchmakingTime, setMatchmakingTime] = useState(0)
   const [activeTab, setActiveTab] = useState<'online' | 'bot' | 'friend'>('online')
+  const [preferredColor, setPreferredColor] = useState<'white' | 'black' | 'random'>('white')
   const { showToast } = useToast()
   const router = useRouter()
   const { boardTheme, pieceTheme } = useGameTheme()
@@ -55,7 +56,11 @@ export default function PlayPage() {
       return
     }
     const id = generateRoomId()
-    router.push(`/play/${id}?color=white&tc=${timeControl}`)
+    let color = preferredColor
+    if (color === 'random') {
+      color = Math.random() > 0.5 ? 'white' : 'black'
+    }
+    router.push(`/play/${id}?color=${color}&tc=${timeControl}`)
   }
 
   const findRandomMatch = async () => {
@@ -84,10 +89,13 @@ export default function PlayPage() {
 
       // Only the second player (black) sends the match — but self:true means they'll also receive it
       if (players.length >= 2 && players[1].uid === userId) {
+        const isWhite = Math.random() > 0.5
+        const whiteIdx = isWhite ? 0 : 1
+        const blackIdx = isWhite ? 1 : 0
         const newRoomId = Math.random().toString(36).substring(2, 8).toUpperCase()
         lobbyChannel.send({
           type: 'broadcast', event: 'match_found',
-          payload: { roomId: newRoomId, whiteId: players[0].uid, blackId: players[1].uid }
+          payload: { roomId: newRoomId, whiteId: players[whiteIdx].uid, blackId: players[blackIdx].uid }
         })
       }
     })
@@ -187,19 +195,46 @@ export default function PlayPage() {
                 </div>
               </div>
               {activeTab === 'bot' && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', animation: 'fadeIn 0.3s ease-out' }}>
-                  {[
-                    { label: 'Новичок', depth: 2, color: '#22c55e' },
-                    { label: 'Любитель', depth: 5, color: '#f59e0b' },
-                    { label: 'Опытный', depth: 10, color: '#ef4444' },
-                    { label: 'Мастер', depth: 18, color: '#8b5cf6' },
-                  ].map(l => (
-                    <button key={l.depth} onClick={(e) => { e.stopPropagation(); router.push(`/play/ai?depth=${l.depth}&tc=${timeControl}`) }}
-                      style={{ padding: '12px', borderRadius: '10px', background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border)', color: 'var(--text-primary)', cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: l.color }} />
-                      <span style={{ fontSize: '13px', fontWeight: 500 }}>{l.label}</span>
-                    </button>
-                  ))}
+                <div style={{ animation: 'fadeIn 0.3s ease-out' }}>
+                  <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+                    {[
+                      { id: 'white', label: 'Белые', icon: '⚪' },
+                      { id: 'random', label: 'Случайно', icon: '🌓' },
+                      { id: 'black', label: 'Черные', icon: '⚫' },
+                    ].map(c => (
+                      <button key={c.id} 
+                        onClick={(e) => { e.stopPropagation(); setPreferredColor(c.id as any) }}
+                        style={{ 
+                          flex: 1, padding: '8px', borderRadius: '10px', 
+                          background: preferredColor === c.id ? 'rgba(99,102,241,0.2)' : 'rgba(255,255,255,0.03)',
+                          border: `1px solid ${preferredColor === c.id ? 'var(--accent)' : 'var(--border)'}`,
+                          color: preferredColor === c.id ? 'var(--accent)' : 'var(--text-secondary)',
+                          cursor: 'pointer', transition: 'all 0.2s', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px'
+                        }}>
+                        <span style={{ fontSize: '16px' }}>{c.icon}</span>
+                        <span style={{ fontSize: '10px', fontWeight: 600 }}>{c.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    {[
+                      { label: 'Новичок', depth: 2, color: '#22c55e' },
+                      { label: 'Любитель', depth: 5, color: '#f59e0b' },
+                      { label: 'Опытный', depth: 10, color: '#ef4444' },
+                      { label: 'Мастер', depth: 18, color: '#8b5cf6' },
+                    ].map(l => (
+                      <button key={l.depth} onClick={(e) => { 
+                        e.stopPropagation(); 
+                        let color = preferredColor;
+                        if (color === 'random') color = Math.random() > 0.5 ? 'white' : 'black';
+                        router.push(`/play/ai?depth=${l.depth}&tc=${timeControl}&color=${color}`) 
+                      }}
+                        style={{ padding: '12px', borderRadius: '10px', background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border)', color: 'var(--text-primary)', cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: l.color }} />
+                        <span style={{ fontSize: '13px', fontWeight: 500 }}>{l.label}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -215,6 +250,26 @@ export default function PlayPage() {
               </div>
               {activeTab === 'friend' && (
                 <div style={{ animation: 'fadeIn 0.3s ease-out' }}>
+                  <div style={{ display: 'flex', gap: '8px', marginBottom: '20px' }}>
+                    {[
+                      { id: 'white', label: 'Белые', icon: '⚪' },
+                      { id: 'random', label: 'Случайно', icon: '🌓' },
+                      { id: 'black', label: 'Черные', icon: '⚫' },
+                    ].map(c => (
+                      <button key={c.id} 
+                        onClick={(e) => { e.stopPropagation(); setPreferredColor(c.id as any) }}
+                        style={{ 
+                          flex: 1, padding: '12px 8px', borderRadius: '12px', 
+                          background: preferredColor === c.id ? 'rgba(99,102,241,0.2)' : 'rgba(255,255,255,0.03)',
+                          border: `1px solid ${preferredColor === c.id ? 'var(--accent)' : 'var(--border)'}`,
+                          color: preferredColor === c.id ? 'var(--accent)' : 'var(--text-secondary)',
+                          cursor: 'pointer', transition: 'all 0.2s', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px'
+                        }}>
+                        <span style={{ fontSize: '18px' }}>{c.icon}</span>
+                        <span style={{ fontSize: '11px', fontWeight: 600 }}>{c.label}</span>
+                      </button>
+                    ))}
+                  </div>
                   <button onClick={(e) => { e.stopPropagation(); createRoom() }} style={{ width: '100%', padding: '14px', borderRadius: '12px', background: 'var(--accent)', color: '#000', fontWeight: 700, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
                      <Swords size={18} /> Создать комнату
                    </button>
