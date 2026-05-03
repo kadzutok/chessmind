@@ -4,6 +4,7 @@ node_modules
 scripts/*.csv
 app/puzzles/treeData.json
 .env.local
+.env
 *.log
 public/players/*
 !public/players/.gitkeep
