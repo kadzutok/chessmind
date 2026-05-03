@@ -1,146 +1,150 @@
 'use client'
 
-import { useState, useRef, useEffect } from 'react'
-import { ChevronUp, ChevronDown } from 'lucide-react'
+import { useState, useEffect, useRef } from 'react'
+import { motion, AnimatePresence } from 'framer-motion'
+import { supabase } from '@/lib/supabase'
+import ShortsPlayer from '@/components/shorts/ShortsPlayer'
+import { ChevronUp, ChevronDown, Loader2 } from 'lucide-react'
 
-import Script from 'next/script'
-
-const ALL_SHORTS = [
-  { id: '7633201529440193806', title: 'Insane Chess Tactics!' },
-  { id: '7469332052786089246', title: 'Brilliant Sacrifice' },
-  { id: '7616117437985017101', title: 'Instant Regret in Blitz...' },
-  { id: '7468439990859484446', title: 'Speed Chess Brilliance' },
-  { id: '7584583308860853517', title: 'Brilliant Mate in 5 Moves' },
-  { id: '7619809210049613070', title: 'The Scariest Opening Trap' },
-  { id: '7220528313960385834', title: 'Legendary Sacrifice' },
-  { id: '7600852739324710174', title: 'How Grandmasters Calculate' },
-  { id: '7252719331123957038', title: 'Top 10 Chess Blunders' },
-  { id: '7322894450840145195', title: 'Italian Game Mastery' },
-  { id: '7610509247876599054', title: 'Hikaru Nakamura Highlights' },
-  { id: '7561149139552046350', title: 'Magnus Carlsen being Magnus' },
-  { id: '7270884823592389930', title: 'Botez Gambit Explained' },
-  { id: '7234528437493452075', title: 'Dirty Chess Traps' },
-  { id: '7326913995112254766', title: 'Chess Boxing is wild' },
-  { id: '7258234611162008875', title: 'When the eval bar drops' },
-  { id: '7246868986191777067', title: 'Crazy Endgame Trick' },
-  { id: '7302488624388640046', title: 'Bullet Chess in a nutshell' },
-  { id: '7325149580658511147', title: 'How to checkmate fast' },
-  { id: '7299485130173861166', title: 'GothamChess Guess the ELO' },
-  { id: '7312345678901234501', title: 'Insane Queen Sacrifice' },
-  { id: '7312345678901234502', title: 'Pawn Promotion Tricks' },
-  { id: '7312345678901234503', title: 'Defending the King' },
-  { id: '7312345678901234504', title: 'Castling strategies' },
-  { id: '7312345678901234505', title: 'Forking the King and Queen' },
-  { id: '7312345678901234506', title: 'The Pin' },
-  { id: '7312345678901234507', title: 'Skewer Tactics' },
-  { id: '7312345678901234508', title: 'Discovered Attack' },
-  { id: '7312345678901234509', title: 'Windmill Chess Tactic' },
-  { id: '7312345678901234510', title: 'Smothered Mate' },
-  { id: '7312345678901234511', title: 'Back Rank Mate' },
-  { id: '7312345678901234512', title: 'Fool\'s Mate Explained' },
-  { id: '7312345678901234513', title: 'Scholar\'s Mate' },
-  { id: '7312345678901234514', title: 'Giuoco Piano' },
-  { id: '7312345678901234515', title: 'Ruy Lopez Opening' },
-  { id: '7312345678901234516', title: 'Sicilian Defense' },
-  { id: '7312345678901234517', title: 'French Defense' },
-  { id: '7312345678901234518', title: 'Caro-Kann Defense' },
-  { id: '7312345678901234519', title: 'Pirc Defense' },
-  { id: '7312345678901234520', title: 'Alekhine\'s Defense' },
+// Тестовые данные на случай если база пуста
+const FALLBACK_SHORTS = [
+  {
+    id: 'sample-1',
+    video_url: 'https://assets.mixkit.co/videos/preview/mixkit-playing-a-game-of-chess-40552-large.mp4',
+    title: 'The Art of the Gambit. Strategic depth in every move.',
+    author_name: '@grandmaster',
+    likes_count: 1240
+  },
+  {
+    id: 'sample-2',
+    video_url: 'https://assets.mixkit.co/videos/preview/mixkit-chess-pieces-on-a-board-40555-large.mp4',
+    title: 'Mastering the Endgame. Precision is everything.',
+    author_name: '@chess_pro',
+    likes_count: 850
+  }
 ]
 
 export default function ShortsPage() {
-  const [currentIndex, setCurrentIndex] = useState(0)
-  const [isLoaded, setIsLoaded] = useState(false)
-  const scrollRef = useRef<HTMLDivElement>(null)
+  const [shorts, setShorts] = useState<any[]>([])
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    setIsLoaded(true)
-    document.body.style.backgroundColor = '#000000'
-    return () => {
-      document.body.style.backgroundColor = ''
+    async function fetchShorts() {
+      try {
+        const { data, error } = await supabase
+          .from('shorts')
+          .select('*')
+          .eq('is_active', true)
+          .order('created_at', { ascending: false })
+
+        if (error) throw error
+        
+        if (data && data.length > 0) {
+          setShorts(data)
+        } else {
+          setShorts(FALLBACK_SHORTS)
+        }
+      } catch (e) {
+        console.error('Error fetching shorts:', e)
+        setShorts(FALLBACK_SHORTS)
+      } finally {
+        setLoading(false)
+      }
     }
+
+    fetchShorts()
   }, [])
 
-  const handleScroll = () => {
-    if (scrollRef.current) {
-      const index = Math.round(scrollRef.current.scrollTop / scrollRef.current.clientHeight)
-      if (index !== currentIndex) setCurrentIndex(index)
+  // Обработка скролла для определения активного видео
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const scrollTop = e.currentTarget.scrollTop
+    const height = e.currentTarget.clientHeight
+    const index = Math.round(scrollTop / height)
+    if (index !== activeIndex) {
+      setActiveIndex(index)
     }
   }
 
-  const scrollUp = () => scrollRef.current?.scrollBy({ top: -scrollRef.current.clientHeight, behavior: 'smooth' })
-  const scrollDown = () => scrollRef.current?.scrollBy({ top: scrollRef.current.clientHeight, behavior: 'smooth' })
+  const scrollToIndex = (index: number) => {
+    if (!containerRef.current || index < 0 || index >= shorts.length) return
+    containerRef.current.scrollTo({
+      top: index * containerRef.current.clientHeight,
+      behavior: 'smooth'
+    })
+  }
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        scrollUp()
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault()
-        scrollDown()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [])
-
-  if (!isLoaded) return null
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-black flex flex-col items-center justify-center gap-4">
+        <Loader2 className="text-indigo-500 animate-spin" size={48} />
+        <p className="text-white/50 font-medium animate-pulse uppercase tracking-widest">Loading MindShorts...</p>
+      </div>
+    )
+  }
 
   return (
-    <>
-      <Script src="https://www.tiktok.com/embed.js" strategy="lazyOnload" />
-      <div className="min-h-screen bg-black pt-[100px] flex items-center justify-center overflow-hidden">
-        <style jsx global>{`
-          .tiktok-embed { 
-            margin: 0 !important; 
-            border: none !important; 
-            width: 100% !important; 
-            height: 100% !important; 
-            display: flex; 
-            align-items: center; 
-            justify-content: center; 
-            background: black !important;
-          }
-          .tiktok-embed iframe { 
-            border-radius: 16px !important; 
-            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
-          }
-        `}</style>
-
-        <div className="relative w-full h-full sm:h-[95vh] sm:aspect-[9/16] bg-black sm:rounded-2xl overflow-hidden shadow-2xl flex">
-          <div 
-            ref={scrollRef}
-            onScroll={handleScroll}
-            className="w-full h-full overflow-y-scroll snap-y snap-mandatory scroll-smooth [&::-webkit-scrollbar]:hidden flex flex-col"
+    <div className="relative h-screen w-full bg-black overflow-hidden flex flex-col pt-[80px]">
+      {/* Основной контейнер со Snap-скроллом */}
+      <div 
+        ref={containerRef}
+        onScroll={handleScroll}
+        className="flex-1 w-full overflow-y-scroll snap-y snap-mandatory scrollbar-hide scroll-smooth"
+      >
+        {shorts.map((short, index) => (
+          <section 
+            key={short.id} 
+            className="w-full h-full snap-start relative flex items-center justify-center bg-black"
+            style={{ height: 'calc(100vh - 80px)' }}
           >
-            {ALL_SHORTS.map((short) => (
-              <div key={short.id} className="w-full h-full flex-shrink-0 snap-start relative flex items-center justify-center bg-black p-4 sm:p-0">
-                <blockquote 
-                  className="tiktok-embed" 
-                  cite={`https://www.tiktok.com/@chess/video/${short.id}`} 
-                  data-video-id={short.id} 
-                  data-theme="dark"
-                  style={{ maxWidth: '605px', minWidth: '325px' }}
-                >
-                  <section>
-                    <a target="_blank" href={`https://www.tiktok.com/@chess/video/${short.id}`}>@{short.title}</a>
-                  </section>
-                </blockquote>
-              </div>
-            ))}
-          </div>
-
-          <div className="absolute right-4 md:right-12 top-1/2 -translate-y-1/2 hidden sm:flex flex-col gap-6 z-40 pointer-events-none">
-            <button onClick={scrollUp} className="pointer-events-auto w-14 h-14 rounded-full bg-black/40 hover:bg-white/20 backdrop-blur-md flex items-center justify-center text-white border border-white/10 shadow-2xl transition-all transform hover:scale-110 active:scale-95">
-              <ChevronUp size={32} />
-            </button>
-            <button onClick={scrollDown} className="pointer-events-auto w-14 h-14 rounded-full bg-black/40 hover:bg-white/20 backdrop-blur-md flex items-center justify-center text-white border border-white/10 shadow-2xl transition-all transform hover:scale-110 active:scale-95">
-              <ChevronDown size={32} />
-            </button>
-          </div>
-        </div>
+            <div className="relative w-full max-w-[500px] h-full shadow-[0_0_100px_rgba(79,70,229,0.1)] border-x border-white/5">
+              <ShortsPlayer 
+                short={short} 
+                isActive={index === activeIndex} 
+              />
+            </div>
+          </section>
+        ))}
       </div>
-    </>
+
+      {/* Навигационные стрелки (только на десктопе) */}
+      <div className="hidden lg:flex absolute right-12 top-1/2 -translate-y-1/2 flex-col gap-4 z-50">
+        <button 
+          onClick={() => scrollToIndex(activeIndex - 1)}
+          disabled={activeIndex === 0}
+          className="w-12 h-12 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-white hover:bg-white/10 disabled:opacity-20 transition-all"
+        >
+          <ChevronUp size={24} />
+        </button>
+        <button 
+          onClick={() => scrollToIndex(activeIndex + 1)}
+          disabled={activeIndex === shorts.length - 1}
+          className="w-12 h-12 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-white hover:bg-white/10 disabled:opacity-20 transition-all"
+        >
+          <ChevronDown size={24} />
+        </button>
+      </div>
+
+      {/* Индикаторы сбоку */}
+      <div className="absolute left-6 top-1/2 -translate-y-1/2 flex flex-col gap-2 z-50">
+        {shorts.map((_, i) => (
+          <div 
+            key={i} 
+            className={`w-1 transition-all duration-300 rounded-full ${i === activeIndex ? 'h-8 bg-indigo-500' : 'h-2 bg-white/20'}`}
+          />
+        ))}
+      </div>
+
+      <style jsx global>{`
+        .scrollbar-hide::-webkit-scrollbar {
+          display: none;
+        }
+        .scrollbar-hide {
+          -ms-overflow-style: none;
+          scrollbar-width: none;
+        }
+      `}</style>
+    </div>
   )
 }

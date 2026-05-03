@@ -50,7 +50,7 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body className="bg-[#080808] min-h-screen">
+      <body className="bg-[#080808] min-h-screen" style={{ backgroundColor: '#080808' }}>
         <ThemeProvider>
           <ToastProvider>
             <Navbar />

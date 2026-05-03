@@ -12,7 +12,6 @@ tsconfig.tsbuildinfo
 .env.development
 scripts/*.csv
 temp_pieces/
-public/players/*
 !public/players/.gitkeep
 public/pieces/*
 !public/pieces/.gitkeep
