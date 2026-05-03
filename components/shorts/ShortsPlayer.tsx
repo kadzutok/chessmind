@@ -54,7 +54,7 @@ export default function ShortsPlayer({ short, isActive }: ShortsPlayerProps) {
   }
 
   return (
-    <div className="relative w-full h-full bg-black flex items-center justify-center overflow-hidden">
+    <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
       {/* Видео слой */}
       <video
         ref={videoRef}

@@ -76,7 +76,7 @@ export default function ShortsPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-black flex flex-col items-center justify-center gap-4">
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4">
         <Loader2 className="text-indigo-500 animate-spin" size={48} />
         <p className="text-white/50 font-medium animate-pulse uppercase tracking-widest">Loading MindShorts...</p>
       </div>
@@ -84,7 +84,7 @@ export default function ShortsPage() {
   }
 
   return (
-    <div className="relative h-screen w-full bg-black overflow-hidden flex flex-col pt-[80px]">
+    <div className="relative h-screen w-full overflow-hidden flex flex-col pt-[80px]">
       {/* Основной контейнер со Snap-скроллом */}
       <div 
         ref={containerRef}
@@ -94,7 +94,7 @@ export default function ShortsPage() {
         {shorts.map((short, index) => (
           <section 
             key={short.id} 
-            className="w-full h-full snap-start relative flex items-center justify-center bg-black"
+            className="w-full h-full snap-start relative flex items-center justify-center"
             style={{ height: 'calc(100vh - 80px)' }}
           >
             <div className="relative w-full max-w-[500px] h-full shadow-[0_0_100px_rgba(79,70,229,0.1)] border-x border-white/5">

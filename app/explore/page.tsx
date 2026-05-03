@@ -43,7 +43,7 @@ export default function ExplorePage() {
   const router = useRouter()
 
   return (
-    <div className="min-h-screen bg-black pt-[180px] pb-32 px-6">
+    <div className="min-h-screen pt-[180px] pb-32 px-6 relative">
       <div className="absolute inset-0 spotlight -z-10" />
       
       <div className="max-w-7xl mx-auto flex flex-col items-center" style={{ transform: 'translateX(-20px)' }}>
