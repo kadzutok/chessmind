@@ -1,0 +1,79 @@
+[
+  {
+    "id": "level_1",
+    "puzzleId": "00sOx",
+    "fen": "r3k2r/p4pp1/2p4p/n7/5qn1/2P5/PP1PQPPP/RNB2RK1 b kq - 0 1",
+    "moves": "e8d8 e2d3",
+    "rating": 1000,
+    "themes": ["mateIn1", "opening"],
+    "title": "Уровень 1: Основы",
+    "x": 50,
+    "y": 10
+  },
+  {
+    "id": "level_2",
+    "puzzleId": "00sOy",
+    "fen": "8/8/8/8/8/8/8/8 w - - 0 1",
+    "moves": "e2e4 d7d5",
+    "rating": 1100,
+    "themes": ["fork", "middlegame"],
+    "title": "Уровень 2: Вилка",
+    "x": 30,
+    "y": 30
+  },
+  {
+    "id": "level_3",
+    "puzzleId": "00sOz",
+    "fen": "8/8/8/8/8/8/8/8 w - - 0 1",
+    "moves": "e2e4 d7d5",
+    "rating": 1200,
+    "themes": ["pin", "middlegame"],
+    "title": "Уровень 3: Связка",
+    "x": 70,
+    "y": 30
+  },
+  {
+    "id": "level_4",
+    "puzzleId": "00sOa",
+    "fen": "8/8/8/8/8/8/8/8 w - - 0 1",
+    "moves": "e2e4 d7d5",
+    "rating": 1300,
+    "themes": ["skewer", "endgame"],
+    "title": "Уровень 4: Сквозной удар",
+    "x": 50,
+    "y": 50
+  },
+  {
+    "id": "level_5",
+    "puzzleId": "00sOb",
+    "fen": "8/8/8/8/8/8/8/8 w - - 0 1",
+    "moves": "e2e4 d7d5",
+    "rating": 1500,
+    "themes": ["mateIn2", "middlegame"],
+    "title": "Уровень 5: Мат в 2 хода",
+    "x": 20,
+    "y": 70
+  },
+  {
+    "id": "level_6",
+    "puzzleId": "00sOc",
+    "fen": "8/8/8/8/8/8/8/8 w - - 0 1",
+    "moves": "e2e4 d7d5",
+    "rating": 1600,
+    "themes": ["discoveredAttack", "middlegame"],
+    "title": "Уровень 6: Вскрытый шах",
+    "x": 80,
+    "y": 70
+  },
+  {
+    "id": "level_7",
+    "puzzleId": "00sOd",
+    "fen": "8/8/8/8/8/8/8/8 w - - 0 1",
+    "moves": "e2e4 d7d5",
+    "rating": 1800,
+    "themes": ["sacrifice", "endgame"],
+    "title": "Уровень 7: Жертва",
+    "x": 50,
+    "y": 90
+  }
+]

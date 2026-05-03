@@ -1,0 +1,15 @@
+.vercel
+.next
+node_modules
+scripts/*.csv
+app/puzzles/treeData.json
+.env.local
+*.log
+public/players/*
+!public/players/.gitkeep
+public/pieces/*
+!public/pieces/.gitkeep
+dist/
+temp_pieces/
+.DS_Store
+tsconfig.tsbuildinfo
