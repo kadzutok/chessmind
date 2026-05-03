@@ -6,7 +6,8 @@ import dynamic from 'next/dynamic'
 import { Chess } from 'chess.js'
 import { Brain, Clock, RotateCcw, Trophy, Handshake, X } from 'lucide-react'
 import { useToast } from '@/components/ui/Toast'
-import { formatTime } from '@/lib/chess-utils'
+import { formatTime, getAllFens } from '@/lib/chess-utils'
+import { supabase } from '@/lib/supabase'
 import type { Square } from 'chess.js'
 import { useGameTheme, BOARD_COLORS, getCustomPieces } from '@/lib/theme-context'
 
@@ -26,6 +27,7 @@ function AIGameInner() {
   const [game, setGame] = useState(new Chess())
   const [playerColor] = useState<'white' | 'black'>(colorParam || 'white')
   const [moveHistory, setMoveHistory] = useState<string[]>([])
+  const [savedGameId, setSavedGameId] = useState<string | null>(null)
   const [whiteTime, setWhiteTime] = useState(300)
   const [blackTime, setBlackTime] = useState(300)
   const [gameOver, setGameOver] = useState(false)
@@ -33,8 +35,13 @@ function AIGameInner() {
   const [optionSquares, setOptionSquares] = useState<{ [square: string]: any }>({})
   const [confetti, setConfetti] = useState(false)
   const [aiThinking, setAiThinking] = useState(false)
+  const [isSaving, setIsSaving] = useState(false)
   const gameRef = useRef(game)
-  gameRef.current = game
+  
+  // Keep ref in sync for callbacks
+  useEffect(() => {
+    gameRef.current = game
+  }, [game])
   
   // Initialize time from URL
   useEffect(() => {
@@ -48,9 +55,11 @@ function AIGameInner() {
     }
   }, [searchParams])
 
-  const handleGameOver = useCallback((result: string) => {
+  const handleGameOver = useCallback(async (result: string) => {
     setGameOver(true)
     setGameResult(result)
+    setIsSaving(true)
+
     if (result === playerColor) {
       setConfetti(true)
       showToast('Победа!', 'success')
@@ -59,6 +68,36 @@ function AIGameInner() {
       showToast('Ничья!', 'info')
     } else {
       showToast('AI победил. Попробуйте ещё раз!', 'warning')
+    }
+
+    // Auto-save game to history
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const userId = session?.user?.id || `guest_${Math.random().toString(36).substring(7)}`
+      
+      const currentPgn = gameRef.current.pgn()
+      console.log('[AI Game] Saving game with PGN:', currentPgn)
+
+      const res = await fetch('/api/games', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          white_player_id: playerColor === 'white' ? userId : null,
+          black_player_id: playerColor === 'black' ? userId : null,
+          pgn: currentPgn,
+          result,
+          game_mode: 'vs_ai'
+        })
+      })
+      
+      if (res.ok) {
+        const saved = await res.json()
+        setSavedGameId(saved.id)
+      }
+    } catch (err) {
+      console.error('Failed to auto-save AI game:', err)
+    } finally {
+      setIsSaving(false)
     }
   }, [playerColor, showToast])
 
@@ -73,7 +112,8 @@ function AIGameInner() {
       if (msg.startsWith('bestmove')) {
         const bestMove = msg.split(' ')[1]
         if (bestMove && bestMove !== '(none)') {
-          const newGame = new Chess(gameRef.current.fen())
+          const newGame = new Chess()
+          newGame.loadPgn(gameRef.current.pgn())
           // stockfish returns long algebraic notation (e.g., e2e4)
           const move = newGame.move({
             from: bestMove.substring(0, 2) as Square,
@@ -141,13 +181,15 @@ function AIGameInner() {
   function onDrop(sourceSquare: string, targetSquare: string) {
     if (gameOver || game.turn() !== playerColor[0] || aiThinking) return false
     try {
-      const newGame = new Chess(game.fen())
+      const newGame = new Chess()
+      newGame.loadPgn(game.pgn())
       const move = newGame.move({ from: sourceSquare as Square, to: targetSquare as Square, promotion: 'q' })
       if (!move) return false
       
       setGame(newGame)
+      gameRef.current = newGame // Update ref immediately for potential handleGameOver
       setMoveHistory(prev => [...prev, move.san])
-      setOptionSquares({}) // Clear highlights on player move
+      setOptionSquares({})
       
       if (newGame.isGameOver()) {
         const result = newGame.isCheckmate()
@@ -160,7 +202,10 @@ function AIGameInner() {
       // AI responds
       makeAiMove(newGame)
       return true
-    } catch { return false }
+    } catch (err) { 
+      console.error('Move error:', err)
+      return false 
+    }
   }
 
   function getMoveOptions(square: Square) {
@@ -312,8 +357,28 @@ function AIGameInner() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><X size={18} color="#ef4444" /> Поражение</div>
                 )}
               <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '14px' }}>Получите AI-анализ своих когнитивных паттернов</p>
-              <button onClick={() => router.push('/analysis/demo')} style={{ width: '100%', padding: '10px', borderRadius: '8px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', border: 'none', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
-                <Brain size={14} /> Получить AI-разбор
+              <button 
+                onClick={() => savedGameId && router.push(`/analysis/${savedGameId}`)} 
+                disabled={isSaving || !savedGameId}
+                style={{ 
+                  width: '100%', 
+                  padding: '10px', 
+                  borderRadius: '8px', 
+                  fontSize: '13px', 
+                  fontWeight: 600, 
+                  cursor: (isSaving || !savedGameId) ? 'not-allowed' : 'pointer', 
+                  background: (isSaving || !savedGameId) ? 'rgba(255,255,255,0.05)' : 'linear-gradient(135deg, #6366f1, #8b5cf6)', 
+                  border: 'none', 
+                  color: (isSaving || !savedGameId) ? 'var(--text-muted)' : '#fff', 
+                  display: 'flex', 
+                  alignItems: 'center', 
+                  justifyContent: 'center', 
+                  gap: '6px',
+                  opacity: (isSaving || !savedGameId) ? 0.7 : 1
+                }}
+              >
+                <Brain size={14} /> 
+                {isSaving ? 'Сохранение...' : savedGameId ? 'Получить AI-разбор' : 'Подготовка...'}
               </button>
             </div>
           )}

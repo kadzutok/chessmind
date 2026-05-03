@@ -37,102 +37,201 @@ export default function AnalysisPage() {
   const [fens, setFens] = useState<string[]>([])
   const [selectedOption, setSelectedOption] = useState<string | null>(null)
   const [optionRevealed, setOptionRevealed] = useState(false)
-  const [replayProgress, setReplayProgress] = useState(0)
   const [showDemoFallback, setShowDemoFallback] = useState(false)
+  const [playerColor, setPlayerColor] = useState<'white' | 'black'>('white')
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [scoreMounted, setScoreMounted] = useState(false)
+  const [engineProgress, setEngineProgress] = useState(0)
+
+  const runEngineAnalysis = async (pgn: string) => {
+    const game = new Chess()
+    try {
+      if (!pgn) throw new Error('No PGN provided')
+      game.loadPgn(pgn)
+      if (game.history().length === 0 && pgn.includes('1.')) {
+        // Try cleaning PGN if load failed (and there were supposed to be moves)
+        const cleanPgn = pgn.replace(/\[%[^\]]*\]/g, '').trim()
+        game.loadPgn(cleanPgn)
+      }
+    } catch (e) {
+      console.error('Failed to load PGN for engine:', e)
+      return []
+    }
+
+    const history = game.history()
+    if (history.length === 0) return []
+    
+    const evals: { ply: number, score: number }[] = []
+    
+    return new Promise<{ ply: number, score: number }[]>((resolve) => {
+      const worker = new Worker('/stockfish.js')
+      let currentPly = 0
+      const analysisGame = new Chess()
+      
+      worker.onmessage = (e) => {
+        const msg = e.data
+        if (msg.startsWith('info depth') && msg.includes('score cp')) {
+          const scoreStr = msg.split('score cp ')[1].split(' ')[0]
+          const score = parseInt(scoreStr) / 100
+          evals[currentPly] = { ply: currentPly + 1, score }
+        } else if (msg.startsWith('info depth') && msg.includes('score mate')) {
+          const mateIn = parseInt(msg.split('score mate ')[1].split(' ')[0])
+          // Estimate mate as a very high score
+          const score = mateIn > 0 ? 100 - mateIn : -100 - mateIn
+          evals[currentPly] = { ply: currentPly + 1, score }
+        }
+        
+        if (msg.startsWith('bestmove')) {
+          currentPly++
+          setEngineProgress(Math.round((currentPly / history.length) * 100))
+          
+          if (currentPly >= history.length) {
+            worker.terminate()
+            resolve(evals)
+          } else {
+            try {
+              analysisGame.move(history[currentPly])
+              worker.postMessage(`position fen ${analysisGame.fen()}`)
+              worker.postMessage('go depth 12')
+            } catch (err) {
+              console.error(`Invalid move at ply ${currentPly}, stopping engine analysis:`, err)
+              worker.terminate()
+              resolve(evals)
+            }
+          }
+        }
+      }
+      
+      worker.postMessage('uci')
+      try {
+        analysisGame.move(history[0])
+        worker.postMessage(`position fen ${analysisGame.fen()}`)
+        worker.postMessage('go depth 12')
+      } catch (err) {
+        console.error('Error starting engine analysis:', err)
+        worker.terminate()
+        resolve([])
+      }
+    })
+  }
 
   useEffect(() => {
     async function load() {
       setLoading(true)
-      try {
-        let pgn = DEMO_PGN
-        let result = 'draw'
-        let playerColor: 'white' | 'black' = 'white'
+      setErrorMessage(null)
+      setScoreMounted(false)
+      let pgn = DEMO_PGN
+      let result = 'draw'
+      let pColor: 'white' | 'black' = 'white'
 
+      try {
         if (gameId !== 'demo') {
           const gameRes = await fetch(`/api/games?id=${gameId}`)
           if (gameRes.ok) {
-            const game = await gameRes.json()
-            pgn = game.pgn || DEMO_PGN
-            result = game.result || 'draw'
-            playerColor = game.white_player_id ? 'white' : 'black'
-            if (game.ai_analysis) {
-              setAnalysis(game.ai_analysis)
+            const gameData = await gameRes.json()
+            pgn = gameData.pgn || DEMO_PGN
+            result = gameData.result || 'draw'
+            pColor = gameData.white_player_id ? 'white' : 'black'
+            setPlayerColor(pColor)
+            
+            if (gameData.ai_analysis) {
+              setAnalysis(gameData.ai_analysis)
               setFens(getAllFens(pgn))
               setLoading(false)
               return
             }
+
+            // If no analysis, start engine first
+            const engineEvals = await runEngineAnalysis(pgn)
+            
+            const res = await fetch('/api/analyze', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ pgn, playerColor: pColor, result, evaluations: engineEvals }),
+              signal: AbortSignal.timeout(90000)
+            })
+            
+            if (!res.ok) {
+              const errData = await res.json().catch(() => null)
+              throw new Error(errData?.error || 'API request failed')
+            }
+
+            const reader = res.body?.getReader()
+            if (!reader) throw new Error('No response body')
+            
+            let accumulatedText = ''
+            const decoder = new TextDecoder()
+            while (true) {
+              const { done, value } = await reader.read()
+              if (done) break
+              accumulatedText += decoder.decode(value, { stream: true })
+            }
+
+            const firstBrace = accumulatedText.indexOf('{')
+            const lastBrace = accumulatedText.lastIndexOf('}')
+            if (firstBrace === -1 || lastBrace === -1) throw new Error('Malformed analysis data')
+            
+            const data: AIAnalysis = JSON.parse(accumulatedText.substring(firstBrace, lastBrace + 1))
+            setAnalysis(data)
+            setFens(getAllFens(pgn))
+            
+            fetch('/api/games', {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: gameId, ai_analysis: data })
+            }).catch(err => console.error('Failed to cache analysis:', err))
           }
+        } else {
+          // Demo logic - using hardcoded demo data
+          setFens(getAllFens(DEMO_PGN))
+          setAnalysis({
+            thinkingStyle: 'Гроссмейстерский анализ',
+            styleSummary: 'Демонстрация анализа партии.',
+            overallScore: 85,
+            isDemo: true,
+            keyMoments: [
+              { moveNumber: 5, fen: 'rnbqkb1r/pppp1ppp/5n2/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3', playerMove: 'Ход конём', betterMove: 'Развить слона', betterMoveAlgebraic: 'Bc4', cognitiveInsight: 'Агрессивный стиль — немедленное давление.', interviewParallel: 'Прямолинейность помогает в переговорах.', severity: 'inaccuracy', options: [{label:'A',move:'Bc4',description:'Активный слон'},{label:'B',move:'Nc3',description:'Развить коня'},{label:'C',move:'d3',description:'Укрепить центр'}], correctOption: 'A' },
+            ],
+            strengthPattern: 'Быстрое тактическое мышление.',
+            growthArea: 'Стратегическое планирование.',
+            cognitiveProfile: { riskTaking: 70, patience: 50, creativity: 80, pressureHandling: 60, strategicDepth: 55 }
+          })
         }
-
-        const res = await fetch('/api/analyze', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pgn, playerColor, result }),
-          signal: AbortSignal.timeout(90000)
-        })
-        
-        if (!res.ok) {
-          if (res.status === 504 || res.status === 408) {
-            throw new Error('TIMEOUT')
-          }
-          throw new Error('API request failed')
-        }
-
-        // Read the stream
-        const reader = res.body?.getReader()
-        if (!reader) throw new Error('No response body')
-        
-        let accumulatedText = ''
-        const decoder = new TextDecoder()
-        
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          accumulatedText += decoder.decode(value, { stream: true })
-        }
-
-        // Clean up any potential markdown formatting if the model slipped it in
-        const firstBrace = accumulatedText.indexOf('{')
-        const lastBrace = accumulatedText.lastIndexOf('}')
-        if (firstBrace === -1 || lastBrace === -1) {
-          throw new Error('Malformed analysis data (No JSON found)')
-        }
-        
-        const jsonStr = accumulatedText.substring(firstBrace, lastBrace + 1)
-        const data: AIAnalysis = JSON.parse(jsonStr)
-        
-        // Final sanity check for required fields
-        if (!data || !data.cognitiveProfile || !data.keyMoments) {
-          throw new Error('Malformed analysis data (Missing fields)')
-        }
-
-        setAnalysis(data)
-        setFens(getAllFens(pgn))
       } catch (e: any) {
         console.error('Analysis error:', e)
-        let errorReason = 'ИИ временно недоступен. Показаны демо-данные для ознакомления с интерфейсом.'
+        let errorReason = 'Произошла ошибка при анализе партии.'
+        let isTimeout = false
+        
         if (e.message === 'TIMEOUT' || e.name === 'AbortError' || e.name === 'TimeoutError') {
-           errorReason = 'ИИ не успел ответить вовремя. Показан демо-анализ. Попробуйте запросить анализ снова через несколько минут.'
+           errorReason = 'ИИ не успел ответить вовремя. Попробуйте запросить анализ снова.'
+           isTimeout = true
+        } else if (e.message) {
+           errorReason = `Ошибка: ${e.message}`
         }
         
-        // Fallback: show demo data with warning banner instead of dead error screen
-        const mockAnalysis: AIAnalysis = {
-          thinkingStyle: e.message === 'TIMEOUT' || e.name === 'TimeoutError' ? 'Timeout Error' : 'Анализ недоступен',
-          styleSummary: errorReason,
-          overallScore: 70,
-          isDemo: true,
-          keyMoments: [
-            { moveNumber: 5, fen: 'rnbqkb1r/pppp1ppp/5n2/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3', playerMove: 'Ход конём', betterMove: 'Развить слона', betterMoveAlgebraic: 'Bc4', cognitiveInsight: 'Агрессивный стиль — немедленное давление.', interviewParallel: 'Прямолинейность помогает в переговорах.', severity: 'inaccuracy', options: [{label:'A',move:'Bc4',description:'Активный слон'},{label:'B',move:'Nc3',description:'Развить коня'},{label:'C',move:'d3',description:'Укрепить центр'}], correctOption: 'A' },
-            { moveNumber: 10, fen: 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQK2R w KQkq - 0 6', playerMove: 'Рокировка', betterMove: 'Атака в центре', betterMoveAlgebraic: 'd4', cognitiveInsight: 'Осторожность в критический момент.', interviewParallel: 'Выбор безопасного решения вместо оптимального.', severity: 'mistake', options: [{label:'A',move:'d4',description:'Прорыв в центре'},{label:'B',move:'O-O',description:'Рокировка'},{label:'C',move:'Be3',description:'Активный слон'}], correctOption: 'A' },
-            { moveNumber: 18, fen: 'r4rk1/ppp2ppp/2nb1n2/q2p4/3P4/P1PB1N2/1P3PPP/R2QR1K1 w - - 0 11', playerMove: 'Пассивная защита', betterMove: 'Активизация ладьи', betterMoveAlgebraic: 'Re5', cognitiveInsight: 'Усталость в эндшпиле снижает качество решений.', interviewParallel: 'В конце долгих переговоров легко упустить детали.', severity: 'blunder', options: [{label:'A',move:'Re5',description:'Активная ладья'},{label:'B',move:'Qd2',description:'Централизация ферзя'},{label:'C',move:'Rd1',description:'Пассивная защита'}], correctOption: 'A' },
-          ],
-          strengthPattern: 'Быстрое тактическое мышление и смелые атаки.',
-          growthArea: 'Работайте над долгосрочным стратегическим планированием.',
-          cognitiveProfile: { riskTaking: 72, patience: 40, creativity: 65, pressureHandling: 58, strategicDepth: 48 },
+        if (gameId === 'demo') {
+          const mockAnalysis: AIAnalysis = {
+            thinkingStyle: isTimeout ? 'Timeout Error' : 'Анализ недоступен',
+            styleSummary: errorReason + ' Показаны демо-данные.',
+            overallScore: 70,
+            isDemo: true,
+            error: e.message,
+            keyMoments: [
+              { moveNumber: 5, fen: 'rnbqkb1r/pppp1ppp/5n2/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3', playerMove: 'Ход конём', betterMove: 'Развить слона', betterMoveAlgebraic: 'Bc4', cognitiveInsight: 'Агрессивный стиль — немедленное давление.', interviewParallel: 'Прямолинейность помогает в переговорах.', severity: 'inaccuracy', options: [{label:'A',move:'Bc4',description:'Активный слон'},{label:'B',move:'Nc3',description:'Развить коня'},{label:'C',move:'d3',description:'Укрепить центр'}], correctOption: 'A' },
+              { moveNumber: 10, fen: 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQK2R w KQkq - 0 6', playerMove: 'Рокировка', betterMove: 'Атака в центре', betterMoveAlgebraic: 'd4', cognitiveInsight: 'Осторожность в критический момент.', interviewParallel: 'Выбор безопасного решения вместо оптимального.', severity: 'mistake', options: [{label:'A',move:'d4',description:'Прорыв в центре'},{label:'B',move:'O-O',description:'Рокировка'},{label:'C',move:'Be3',description:'Активный слон'}], correctOption: 'A' },
+              { moveNumber: 18, fen: 'r4rk1/ppp2ppp/2nb1n2/q2p4/3P4/P1PB1N2/1P3PPP/R2QR1K1 w - - 0 11', playerMove: 'Пассивная защита', betterMove: 'Активизация ладьи', betterMoveAlgebraic: 'Re5', cognitiveInsight: 'Усталость в эндшпиле снижает качество решений.', interviewParallel: 'В конце долгих переговоров легко упустить детали.', severity: 'blunder', options: [{label:'A',move:'Re5',description:'Активная ладья'},{label:'B',move:'Qd2',description:'Централизация ферзя'},{label:'C',move:'Rd1',description:'Пассивная защита'}], correctOption: 'A' },
+            ],
+            strengthPattern: 'Быстрое тактическое мышление и смелые атаки.',
+            growthArea: 'Работайте над долгосрочным стратегическим планированием.',
+            cognitiveProfile: { riskTaking: 72, patience: 40, creativity: 65, pressureHandling: 58, strategicDepth: 48 },
+          }
+          setAnalysis(mockAnalysis)
+          setFens(getAllFens(DEMO_PGN))
+          setShowDemoFallback(true)
+        } else {
+          setAnalysis(null)
+          setErrorMessage(errorReason)
         }
-        setAnalysis(mockAnalysis)
-        setFens(getAllFens(DEMO_PGN))
-        setShowDemoFallback(true)
       }
       setLoading(false)
     }
@@ -151,20 +250,38 @@ export default function AnalysisPage() {
       setCurrentMomentIdx(p => p + 1)
       setSelectedOption(null)
       setOptionRevealed(false)
-      setReplayProgress(currentMomentIdx + 1)
     }
+  }
+
+  const getMomentFen = (moment: KeyMoment) => {
+    if (!fens || fens.length === 0) return moment.fen || 'start'
+    
+    // AI typically returns full move numbers. Convert to ply index AFTER the move.
+    // White's move N is ply (N-1)*2 + 1. Black's move N is ply (N-1)*2 + 2.
+    let ply = (moment.moveNumber - 1) * 2
+    if (playerColor === 'black') {
+      ply += 1
+    }
+    
+    // Show position AFTER the move
+    ply = ply + 1
+    
+    if (isNaN(ply) || ply < 0) ply = 0
+    if (ply >= fens.length) ply = fens.length - 1
+    
+    return fens[ply] || moment.fen || 'start'
   }
 
   const currentMoment: KeyMoment | undefined = analysis?.keyMoments?.[currentMomentIdx]
 
-  if (loading) return <LoadingSkeleton />
+  if (loading) return <LoadingSkeleton progress={engineProgress} />
 
-  if (!analysis || !analysis.keyMoments || analysis.keyMoments.length === 0) return (
+  if (!analysis) return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '80px 24px' }}>
       <div style={{ textAlign: 'center' }}>
         <AlertTriangle size={48} style={{ margin: '0 auto 16px', color: 'var(--text-muted)' }} />
         <h2 style={{ marginBottom: '8px' }}>Анализ недоступен</h2>
-        <p style={{ color: 'var(--text-secondary)' }}>Не удалось получить корректные данные анализа. Попробуйте загрузить партию еще раз.</p>
+        <p style={{ color: 'var(--text-secondary)' }}>{errorMessage || 'Не удалось получить корректные данные анализа. Попробуйте загрузить партию еще раз.'}</p>
       </div>
     </div>
   )
@@ -194,15 +311,14 @@ export default function AnalysisPage() {
         <div style={{ marginBottom: '48px', position: 'relative' }}>
           <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: '32px' }}>
             <div style={{ flex: '1', minWidth: '300px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '20px' }}>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', background: 'linear-gradient(135deg, rgba(99,102,241,0.1), rgba(139,92,246,0.1))', border: '1px solid rgba(99,102,241,0.2)', borderRadius: '100px', padding: '6px 16px', fontSize: '13px', fontWeight: 600, color: '#a5b4fc', backdropFilter: 'blur(10px)' }}>
-                  <Brain size={14} />
-                  {analysis.thinkingStyle?.split(' ').slice(0, 2).join(' ') || 'Стиль игры'}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', background: 'linear-gradient(135deg, rgba(99,102,241,0.15), rgba(139,92,246,0.15))', border: '1px solid rgba(99,102,241,0.3)', borderRadius: '100px', padding: '8px 18px', fontSize: '13px', fontWeight: 700, color: '#a5b4fc', backdropFilter: 'blur(10px)', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
+                  <Brain size={16} />
+                  <span>Powered by Gemini 2.5 Flash</span>
                 </div>
-                {!analysis.isDemo && (
-                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#22c55e' }} />
-                    Powered by NVIDIA Mistral Nemotron
+                {analysis.isDemo && (
+                  <div style={{ background: 'rgba(234,179,8,0.1)', border: '1px solid rgba(234,179,8,0.3)', padding: '6px 14px', borderRadius: '100px', fontSize: '12px', fontWeight: 700, color: '#fde047' }}>
+                    Демо-режим
                   </div>
                 )}
               </div>
@@ -218,7 +334,7 @@ export default function AnalysisPage() {
             <div style={{ position: 'relative', width: '140px', height: '140px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(255,255,255,0.02)', borderRadius: '50%', border: '1px solid rgba(255,255,255,0.05)', boxShadow: 'inset 0 0 20px rgba(0,0,0,0.2)' }}>
               <svg width="140" height="140" style={{ transform: 'rotate(-90deg)', position: 'absolute' }}>
                 <circle cx="70" cy="70" r="62" fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth="8" />
-                <circle cx="70" cy="70" r="62" fill="none" stroke="url(#score-gradient)" strokeWidth="8" strokeDasharray="389.5" strokeDashoffset={389.5 - (389.5 * (analysis.overallScore || 0)) / 100} strokeLinecap="round" style={{ transition: 'stroke-dashoffset 1.5s cubic-bezier(0.4, 0, 0.2, 1)' }} />
+                <circle cx="70" cy="70" r="62" fill="none" stroke="url(#score-gradient)" strokeWidth="8" strokeDasharray="389.5" strokeDashoffset={scoreMounted && analysis ? (389.5 - (389.5 * (analysis.overallScore || 0)) / 100) : 389.5} strokeLinecap="round" style={{ transition: 'stroke-dashoffset 1.5s cubic-bezier(0.4, 0, 0.2, 1)' }} />
                 <defs>
                   <linearGradient id="score-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
                     <stop offset="0%" stopColor="#6366f1" />
@@ -239,12 +355,12 @@ export default function AnalysisPage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '14px 24px', borderRadius: '14px', background: 'linear-gradient(90deg, rgba(245,158,11,0.08), transparent)', border: '1px solid rgba(245,158,11,0.15)', color: '#f59e0b', fontSize: '14px', fontWeight: 500, marginTop: '32px', backdropFilter: 'blur(5px)' }}>
               <AlertTriangle size={18} /> 
               <span>
-                {analysis?.error === 'KEY_MISSING' ? 'Ошибка: Ключ NVIDIA_API_KEY не найден в системе. Проверьте настройки Vercel.' : 
-                 analysis?.error?.startsWith('HTTP_401') ? 'Ошибка: Неверный ключ NVIDIA (401). Проверьте правильность nvapi-...' :
-                 analysis?.error?.startsWith('HTTP_429') ? 'Ошибка: Лимиты NVIDIA исчерпаны (429). Попробуйте позже.' :
+                {analysis?.error === 'GEMINI_KEY_MISSING' ? 'Ошибка: Ключ GEMINI_API_KEY не найден в системе. Добавьте его в .env.' : 
+                 analysis?.error?.includes('401') ? 'Ошибка: Неверный API ключ (401). Проверьте настройки.' :
+                 analysis?.error?.includes('429') ? 'Ошибка: Лимиты ИИ исчерпаны. Попробуйте позже.' :
                  analysis?.error ? `Системная ошибка (${analysis?.error}). Используются демо-данные.` :
-                 showDemoFallback ? 'ИИ не смог обработать вашу партию. Показаны демо-данные.' :
-                 'Это демонстрационные данные. Чтобы получить реальный разбор от NVIDIA Llama, настройте NVIDIA_API_KEY.'}
+                 showDemoFallback ? 'ИИ не смог обработать вашу партию вовремя. Показаны демо-данные.' :
+                 'Это демонстрационные данные. Настройте GEMINI_API_KEY для реального разбора ваших партий.'}
               </span>
             </div>
           )}
@@ -272,7 +388,7 @@ export default function AnalysisPage() {
 
         {/* SECTION A: Overview */}
         {activeSection === 'overview' && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: '24px' }}>
             {/* Cognitive radar */}
             <div className="card" style={{ padding: '28px' }}>
               <h3 style={{ fontWeight: 700, marginBottom: '4px' }}>Когнитивный профиль</h3>
@@ -317,7 +433,7 @@ export default function AnalysisPage() {
 
         {/* SECTION B: Key Moments */}
         {activeSection === 'moments' && (
-          <div style={{ display: 'flex', gap: '24px' }}>
+          <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap' }}>
             {/* Tracing beam sidebar */}
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0, paddingTop: '12px' }}>
               {analysis.keyMoments.map((m, i) => (
@@ -326,7 +442,7 @@ export default function AnalysisPage() {
                     onClick={() => setCurrentMomentIdx(i)}>
                     {i + 1}
                   </div>
-                  {i < 2 && <div style={{ width: '2px', height: '120px', background: i < currentMomentIdx ? '#6366f1' : 'var(--border)', transition: 'background 0.5s' }} />}
+                  {i < analysis.keyMoments.length - 1 && <div style={{ width: '2px', height: '120px', background: i < currentMomentIdx ? '#6366f1' : 'var(--border)', transition: 'background 0.5s' }} />}
                 </div>
               ))}
             </div>
@@ -334,7 +450,7 @@ export default function AnalysisPage() {
             {/* Cards */}
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '16px' }}>
               {analysis.keyMoments.map((moment, i) => (
-                <MomentCard key={i} moment={moment} index={i} isActive={i === currentMomentIdx} onClick={() => setCurrentMomentIdx(i)} fen={fens[moment.moveNumber] || moment.fen} />
+                <MomentCard key={i} moment={moment} index={i} isActive={i === currentMomentIdx} onClick={() => setCurrentMomentIdx(i)} fen={getMomentFen(moment)} playerColor={playerColor} />
               ))}
             </div>
           </div>
@@ -356,8 +472,9 @@ export default function AnalysisPage() {
               <div>
                 <div className="chess-board-wrapper" style={{ width: '320px' }}>
                   <Chessboard
-                    position={fens[currentMoment.moveNumber] || currentMoment.fen}
+                    position={getMomentFen(currentMoment)}
                     arePiecesDraggable={false}
+                    boardOrientation={playerColor}
                     customDarkSquareStyle={{ backgroundColor: boardColors.dark }}
                     customLightSquareStyle={{ backgroundColor: boardColors.light }}
                     customPieces={getCustomPieces(pieceTheme)}
@@ -437,7 +554,7 @@ export default function AnalysisPage() {
   )
 }
 
-function MomentCard({ moment, index, isActive, onClick, fen }: { moment: KeyMoment; index: number; isActive: boolean; onClick: () => void; fen: string }) {
+function MomentCard({ moment, index, isActive, onClick, fen, playerColor }: { moment: KeyMoment; index: number; isActive: boolean; onClick: () => void; fen: string; playerColor: 'white'|'black' }) {
   const { boardTheme, pieceTheme } = useGameTheme()
   const boardColors = BOARD_COLORS[boardTheme]
   const color = getSeverityColor(moment.severity)
@@ -451,6 +568,7 @@ function MomentCard({ moment, index, isActive, onClick, fen }: { moment: KeyMome
               position={fen} 
               arePiecesDraggable={false} 
               boardWidth={80} 
+              boardOrientation={playerColor}
               customDarkSquareStyle={{ backgroundColor: boardColors.dark }} 
               customLightSquareStyle={{ backgroundColor: boardColors.light }}
               customPieces={getCustomPieces(pieceTheme)}
@@ -475,19 +593,32 @@ function MomentCard({ moment, index, isActive, onClick, fen }: { moment: KeyMome
   )
 }
 
-function LoadingSkeleton() {
+function LoadingSkeleton({ progress }: { progress: number }) {
   return (
-    <div style={{ minHeight: '100vh', padding: '100px 24px 60px', maxWidth: '1100px', margin: '0 auto' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginBottom: '40px' }}>
-        <Brain size={24} style={{ color: '#6366f1' }} className="skeleton" />
-        <div style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>ChessMind AI анализирует вашу партию...</div>
+    <div style={{ minHeight: '100vh', padding: '100px 24px 60px', maxWidth: '1100px', margin: '0 auto', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ textAlign: 'center', marginBottom: '40px' }}>
+        <Brain size={48} style={{ color: '#6366f1', marginBottom: '20px' }} className="pulse" />
+        <h2 style={{ fontSize: '24px', fontWeight: 700, marginBottom: '12px' }}>Глубокий анализ партии</h2>
+        <p style={{ color: 'var(--text-secondary)', marginBottom: '32px' }}>
+          {progress < 100 
+            ? `Движок Stockfish оценивает каждый ход... ${progress}%` 
+            : 'Gemini 2.5 Flash формирует когнитивный профиль...'}
+        </p>
+        
+        <div style={{ width: '300px', height: '6px', background: 'rgba(255,255,255,0.1)', borderRadius: '100px', overflow: 'hidden', margin: '0 auto' }}>
+          <div style={{ 
+            width: `${progress}%`, 
+            height: '100%', 
+            background: 'linear-gradient(90deg, #6366f1, #a855f7)', 
+            transition: 'width 0.3s ease-out',
+            boxShadow: '0 0 10px rgba(99,102,241,0.5)'
+          }} />
+        </div>
       </div>
-      <div style={{ height: '40px', borderRadius: '100px', width: '200px', marginBottom: '20px' }} className="skeleton" />
-      <div style={{ height: '60px', borderRadius: '12px', marginBottom: '12px' }} className="skeleton" />
-      <div style={{ height: '40px', borderRadius: '12px', width: '80%', marginBottom: '32px' }} className="skeleton" />
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px' }}>
-        <div style={{ height: '320px', borderRadius: '16px' }} className="skeleton" />
-        <div style={{ height: '320px', borderRadius: '16px' }} className="skeleton" />
+
+      <div style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px' }}>
+        <div style={{ height: '200px', borderRadius: '16px', background: 'rgba(255,255,255,0.03)' }} className="skeleton" />
+        <div style={{ height: '200px', borderRadius: '16px', background: 'rgba(255,255,255,0.03)' }} className="skeleton" />
       </div>
     </div>
   )

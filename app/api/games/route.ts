@@ -171,3 +171,41 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Game not found' }, { status: 404 })
   }
 }
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const supabase = await getSupabase()
+    const { id, ai_analysis } = await request.json()
+    console.log(`[API/Games] PATCH analysis for game ID: ${id}`);
+    
+    if (!id || !ai_analysis) {
+      return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
+    }
+
+    const supabaseAdmin = process.env.SUPABASE_SERVICE_ROLE_KEY 
+      ? createClient(
+          process.env.NEXT_PUBLIC_SUPABASE_URL!,
+          process.env.SUPABASE_SERVICE_ROLE_KEY,
+          { auth: { persistSession: false } }
+        )
+      : null;
+
+    const client = supabaseAdmin || supabase
+    const { data, error } = await client
+      .from('games')
+      .update({ ai_analysis })
+      .eq('id', id)
+      .select()
+      .single()
+
+    if (error) {
+      console.error('Update analysis error:', error)
+      return NextResponse.json({ error: error.message }, { status: 500 })
+    }
+
+    return NextResponse.json(data)
+  } catch (error: any) {
+    console.error('PATCH route error:', error)
+    return NextResponse.json({ error: error.message || 'Internal server error' }, { status: 500 })
+  }
+}

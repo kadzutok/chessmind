@@ -225,11 +225,22 @@ export default function RoomPage() {
 
       // Receive opponent's move
       channel.on('broadcast', { event: 'move' }, ({ payload }: any) => {
-        const newGame = new Chess(payload.fen)
-        setGame(newGame)
-        gameRef.current = newGame
-        setMoveHistory(prev => [...prev, payload.san])
-        setOptionSquares({}) // Clear highlights on opponent move
+        const currentPgn = gameRef.current.pgn()
+        const newGame = new Chess()
+        newGame.loadPgn(currentPgn)
+        
+        try {
+          newGame.move(payload.san)
+          setGame(newGame)
+          gameRef.current = newGame
+          setMoveHistory(prev => [...prev, payload.san])
+          setOptionSquares({}) // Clear highlights on opponent move
+        } catch (err) {
+          console.error('Failed to apply remote move, syncing via FEN:', err)
+          const fallbackGame = new Chess(payload.fen)
+          setGame(fallbackGame)
+          gameRef.current = fallbackGame
+        }
 
         if (newGame.isGameOver()) {
           const result = newGame.isCheckmate()
@@ -298,13 +309,19 @@ export default function RoomPage() {
   function onDrop(sourceSquare: string, targetSquare: string) {
     if (gameOver || gameState.status !== 'playing') return false
     if (game.turn() !== playerColor[0]) return false
-    const gameCopy = new Chess(game.fen())
-    const move = gameCopy.move({ from: sourceSquare as Square, to: targetSquare as Square, promotion: 'q' })
+    const newGame = new Chess()
+    newGame.loadPgn(game.pgn())
+    const move = newGame.move({ from: sourceSquare as Square, to: targetSquare as Square, promotion: 'q' })
     if (!move) return false
-    setGame(gameCopy)
+    
+    setGame(newGame)
+    gameRef.current = newGame
     setMoveHistory(prev => [...prev, move.san])
-    channelRef.current?.send({ type: 'broadcast', event: 'move', payload: { san: move.san, fen: gameCopy.fen() } })
-    if (gameCopy.isGameOver()) handleGameOver(gameCopy.isCheckmate() ? (gameCopy.turn() === 'w' ? 'black' : 'white') : 'draw')
+    channelRef.current?.send({ type: 'broadcast', event: 'move', payload: { san: move.san, fen: newGame.fen() } })
+    
+    if (newGame.isGameOver()) {
+      handleGameOver(newGame.isCheckmate() ? (newGame.turn() === 'w' ? 'black' : 'white') : 'draw')
+    }
     return true
   }
 
@@ -377,10 +394,27 @@ export default function RoomPage() {
 
   const saveAndAnalyze = async () => {
     try {
-      const res = await fetch('/api/games', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pgn: game.pgn(), result: gameState.result, room_id: roomId }) })
+      const { data: { session } } = await supabase.auth.getSession()
+      const myId = session?.user?.id || `guest_${Math.random().toString(36).substring(7)}`
+      
+      const res = await fetch('/api/games', { 
+        method: 'POST', 
+        headers: { 'Content-Type': 'application/json' }, 
+        body: JSON.stringify({ 
+          white_player_id: playerColor === 'white' ? myId : (gameState.white?.userId || null),
+          black_player_id: playerColor === 'black' ? myId : (gameState.black?.userId || null),
+          pgn: game.pgn(), 
+          result: gameState.result, 
+          game_mode: 'multiplayer',
+          room_id: roomId 
+        }) 
+      })
       const saved = await res.json()
       router.push(`/analysis/${saved.id || 'demo'}`)
-    } catch { router.push('/analysis/demo') }
+    } catch (err) { 
+      console.error('Save and analyze error:', err)
+      router.push('/analysis/demo') 
+    }
   }
 
   return (

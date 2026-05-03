@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { Chess } from 'chess.js'
+import { GoogleGenerativeAI } from '@google/generative-ai'
 import type { AIAnalysis } from '@/lib/supabase'
 
 export const runtime = 'nodejs'
@@ -7,117 +8,100 @@ export const maxDuration = 300 // Max 5 mins for Pro plan
 
 export async function POST(request: NextRequest) {
   try {
-    const { pgn, playerColor, result } = await request.json()
+    const { pgn, playerColor, result, evaluations } = await request.json()
 
     if (!pgn || !playerColor || !result) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
     }
 
     const game = new Chess()
+    // Clean PGN for chess.js - it prefers standard format
+    const cleanedPgn = pgn.trim()
     try {
-      game.loadPgn(pgn)
+      game.loadPgn(cleanedPgn)
     } catch (e) {
-      // Basic fallback if PGN is slightly malformed
-      const movesOnly = pgn.replace(/\{.*?\}/g, '').replace(/\d+\/2-\d+\/2|1-0|0-1|\*/g, '').trim()
-      try { game.loadPgn(movesOnly) } catch(e2) {}
+      console.warn('Initial PGN load failed, trying move-only load')
+      const movesOnly = pgn.replace(/\[.*?\]/g, '').trim()
+      try { game.loadPgn(movesOnly) } catch(e2) {
+         return NextResponse.json({ error: 'INVALID_PGN', details: e2 instanceof Error ? e2.message : String(e2) }, { status: 400 })
+      }
     }
 
-    const nvidiaKey = (process.env.NVIDIA_API_KEY || '').trim()
-    if (!nvidiaKey) {
-      return NextResponse.json({ error: 'KEY_MISSING' }, { status: 500 })
+    const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY || '').trim()
+    if (!apiKey) {
+      return NextResponse.json({ error: 'GEMINI_KEY_MISSING' }, { status: 500 })
     }
 
-    const moveCount = game.history().length
-    const shortMoves = game.history().slice(0, 40).join(' ')
+    const genAI = new GoogleGenerativeAI(apiKey)
+    const model = genAI.getGenerativeModel({ 
+      model: 'gemini-2.5-flash',
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: "application/json",
+      }
+    })
 
-    const systemPrompt = `You are ChessMind AI Coach. You analyze chess games and return ONLY a valid JSON object. ALL text values MUST be in Russian language. No markdown, no code fences.`
-    const userPrompt = `Analyze this chess game and return ONLY a JSON object matching this exact schema:
+    const history = game.history()
+    const moveCount = history.length
+    const fullHistoryStr = history.map((m, i) => `${i % 2 === 0 ? Math.floor(i / 2) + 1 + '.' : ''}${m}`).join(' ')
+    const gameResult = result || 'unknown'
+
+    // Format evaluations for Gemini if provided
+    const evalSummary = evaluations 
+      ? `Engine Evaluations (Stockfish): ${evaluations.map((e: any, i: number) => `Ply ${i+1} (${history[i]}): ${e.score > 0 ? '+' : ''}${e.score}`).join(', ')}`
+      : 'No engine evaluations provided.'
+
+    const systemPrompt = `You are an Elite Chess Coach. Analyze the provided game and return ONLY valid JSON in Russian.
+CRITICAL INSTRUCTIONS:
+1. The game has EXACTLY ${moveCount} plies. THE MOVE HISTORY IS: ${fullHistoryStr}.
+2. START your analysis by reviewing the actual moves provided. If the game started with "1. e4", you MUST recognize that.
+3. If the game was short (under 10 plies), explain that it was an early termination or opening trap.
+4. For keyMoments, focus on moves where the engine evaluation changed significantly or where a thematic mistake was made.
+5. If "evaluations" are provided, use them to identify inaccuracies/mistakes/blunders precisely.
+6. NEVER mention moves that didn't happen. 
+7. DO NOT mention "Nf3" as the first move if the history shows "1. e4".`
+
+    const userPrompt = `Game Analysis Data:
+Player Color: ${playerColor}
+Result: ${gameResult}
+Full Move History: ${fullHistoryStr}
+Total Plies: ${moveCount}
+${evalSummary}
+
+Task: Return a comprehensive cognitive and strategic breakdown in JSON format.
+JSON structure:
 {
-  "thinkingStyle": "...",
-  "styleSummary": "...",
-  "overallScore": 80,
-  "strengthPattern": "...",
-  "growthArea": "...",
-  "cognitiveProfile": {"riskTaking":70,"patience":50,"creativity":60,"pressureHandling":50,"strategicDepth":40},
+  "thinkingStyle": "Label (e.g. 'Осторожный дебютант')",
+  "styleSummary": "Detailed game summary in Russian. Mention the specific opening and why it ended early if applicable.",
+  "overallScore": 0-100,
+  "strengthPattern": "Specific strength seen in the moves",
+  "growthArea": "What the player should work on",
+  "cognitiveProfile": {"riskTaking":0-100,"patience":0-100,"creativity":0-100,"pressureHandling":0-100,"strategicDepth":0-100},
   "keyMoments": [
     {
-      "moveNumber": 10,
-      "playerMove": "...",
-      "betterMove": "...",
-      "betterMoveAlgebraic": "Nf6",
-      "cognitiveInsight": "...",
-      "interviewParallel": "...",
-      "severity": "mistake",
-      "options": [
-        {"label": "A", "move": "Nf6", "description": "..."},
-        {"label": "B", "move": "d5", "description": "..."},
-        {"label": "C", "move": "e5", "description": "..."}
-      ],
+      "moveNumber": (Actual move number),
+      "playerMove": "The move from history",
+      "betterMove": "Better alternative (SAN)",
+      "betterMoveAlgebraic": "UCI",
+      "cognitiveInsight": "Why this happened (psychological/strategic)",
+      "interviewParallel": "How this relates to business/career decisions",
+      "severity": "inaccuracy" | "mistake" | "blunder",
+      "options": [{"label": "A", "move": "SAN", "description": "Why A"}, ...],
       "correctOption": "A"
     }
   ]
-}
-Game: ${shortMoves}. Player: ${playerColor}. Result: ${result}. Return ONLY raw JSON in Russian.`
+}`
 
-    // We use a ReadableStream to stream the response back to the client
-    // This keeps the connection alive on Vercel beyond the 25s limit
-    const response = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${nvidiaKey}`,
-      },
-      body: JSON.stringify({
-        model: 'meta/llama-3.1-8b-instruct',
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-        max_tokens: 2000,
-        temperature: 0.2,
-        stream: true // Enable streaming!
-      })
-    })
-
-    if (!response.ok) {
-      return NextResponse.json({ error: `NVIDIA_ERROR_${response.status}` }, { status: response.status })
-    }
-
-    // Create a custom stream to transform the Server-Sent Events from NVIDIA into a clean text stream
+    // Use streaming for long responses
+    const resultStream = await model.generateContentStream([systemPrompt, userPrompt])
+    
     const stream = new ReadableStream({
       async start(controller) {
-        const reader = response.body?.getReader()
-        if (!reader) {
-          controller.close()
-          return
-        }
-
-        const decoder = new TextDecoder()
-        let buffer = ''
-
         try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-
-            buffer += decoder.decode(value, { stream: true })
-            const lines = buffer.split('\n')
-            buffer = lines.pop() || ''
-
-            for (const line of lines) {
-              const message = line.replace(/^data: /, '').trim()
-              if (message === '[DONE]') continue
-              if (!message) continue
-
-              try {
-                const parsed = JSON.parse(message)
-                const content = parsed.choices?.[0]?.delta?.content
-                if (content) {
-                  controller.enqueue(new TextEncoder().encode(content))
-                }
-              } catch (e) {
-                // Ignore parse errors for partial lines
-              }
+          for await (const chunk of resultStream.stream) {
+            const text = chunk.text()
+            if (text) {
+              controller.enqueue(new TextEncoder().encode(text))
             }
           }
         } catch (error) {
@@ -128,7 +112,6 @@ Game: ${shortMoves}. Player: ${playerColor}. Result: ${result}. Return ONLY raw 
       }
     })
 
-    // Return the stream with the correct headers
     return new Response(stream, {
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
@@ -136,8 +119,8 @@ Game: ${shortMoves}. Player: ${playerColor}. Result: ${result}. Return ONLY raw 
         'Connection': 'keep-alive',
       },
     })
-  } catch (error) {
-    console.error('Streaming error:', error)
-    return NextResponse.json({ error: 'INTERNAL_SERVER_ERROR' }, { status: 500 })
+  } catch (error: any) {
+    console.error('Gemini error:', error)
+    return NextResponse.json({ error: error.message || 'INTERNAL_SERVER_ERROR' }, { status: 500 })
   }
 }

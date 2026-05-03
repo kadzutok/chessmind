@@ -6,6 +6,7 @@ build/
 .vercel/
 tsconfig.tsbuildinfo
 .env
+screen/
 .env.local
 .env.*.local
 .env.production
