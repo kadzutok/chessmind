@@ -20,3 +20,5 @@ public/pieces/*
 *.log
 .DS_Store
 Thumbs.db
+
+scripts/*.csv
