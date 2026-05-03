@@ -4,6 +4,7 @@ import { Navbar } from '@/components/ui/Navbar'
 import { ToastProvider } from '@/components/ui/Toast'
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_URL || 'https://chessmind.app'),
   title: 'ChessMind — Chess that makes you better at work',
   description: 'AI coach analyzes your chess decisions through the lens of system design thinking. Train strategic thinking for FAANG interviews and engineering leadership.',
   keywords: ['chess', 'AI coach', 'strategic thinking', 'FAANG', 'software engineering', 'cognitive training'],
