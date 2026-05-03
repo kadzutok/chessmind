@@ -62,6 +62,7 @@ export default function ShortsPlayer({ short, isActive }: ShortsPlayerProps) {
         className="w-full h-full object-contain cursor-pointer"
         loop
         playsInline
+        preload={isActive ? "auto" : "metadata"}
         onTimeUpdate={handleTimeUpdate}
         onClick={togglePlay}
       />
@@ -76,17 +77,10 @@ export default function ShortsPlayer({ short, isActive }: ShortsPlayerProps) {
           animate={{ opacity: 1, x: 0 }}
           className="space-y-3"
         >
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-indigo-500 flex items-center justify-center text-white font-bold border-2 border-white/20">
-              {short.author_name[1].toUpperCase()}
-            </div>
-            <span className="text-white font-bold text-lg drop-shadow-md">
-              {short.author_name}
-            </span>
-          </div>
-          <p className="text-white/90 text-sm line-clamp-2 max-w-[80%] drop-shadow-sm">
+          {/* Название видео */}
+          <h2 className="text-white font-bold text-xl drop-shadow-md">
             {short.title}
-          </p>
+          </h2>
         </motion.div>
       </div>
 

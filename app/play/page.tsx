@@ -7,7 +7,7 @@ import { Users, Bot, Search, Zap, X, Trophy, Swords, Clock, ArrowRight } from 'l
 import { generateRoomId, TIME_CONTROLS } from '@/lib/chess-utils'
 import { useToast } from '@/components/ui/Toast'
 import { supabase } from '@/lib/supabase'
-import { useGameTheme, BOARD_COLORS } from '@/lib/theme-context'
+import { useGameTheme, BOARD_COLORS, getCustomPieces } from '@/lib/theme-context'
 
 const Chessboard = dynamic(() => import('react-chessboard').then(m => m.Chessboard), { ssr: false })
 
@@ -22,7 +22,7 @@ export default function PlayPage() {
   const [activeTab, setActiveTab] = useState<'online' | 'bot' | 'friend'>('online')
   const { showToast } = useToast()
   const router = useRouter()
-  const { boardTheme } = useGameTheme()
+  const { boardTheme, pieceTheme } = useGameTheme()
   const boardColors = BOARD_COLORS[boardTheme]
 
   useEffect(() => {
@@ -128,6 +128,7 @@ export default function PlayPage() {
                 customDarkSquareStyle={{ backgroundColor: boardColors.dark }}
                 customLightSquareStyle={{ backgroundColor: boardColors.light }}
                 arePiecesDraggable={false}
+                customPieces={getCustomPieces(pieceTheme)}
              />
           </div>
           {matchmaking && (

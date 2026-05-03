@@ -438,6 +438,8 @@ export default function AnalysisPage() {
 }
 
 function MomentCard({ moment, index, isActive, onClick, fen }: { moment: KeyMoment; index: number; isActive: boolean; onClick: () => void; fen: string }) {
+  const { boardTheme, pieceTheme } = useGameTheme()
+  const boardColors = BOARD_COLORS[boardTheme]
   const color = getSeverityColor(moment.severity)
   return (
     <div className="blur-fade-in" style={{ animationDelay: `${index * 0.1}s`, border: `1px solid ${isActive ? 'rgba(99,102,241,0.3)' : 'var(--border)'}`, borderLeft: `3px solid ${color}`, borderRadius: '16px', padding: '24px', background: isActive ? 'rgba(99,102,241,0.04)' : 'var(--bg-card)', cursor: 'pointer', transition: 'all 0.2s' }}
@@ -445,7 +447,14 @@ function MomentCard({ moment, index, isActive, onClick, fen }: { moment: KeyMome
       <div style={{ display: 'flex', gap: '20px' }}>
         <div style={{ flexShrink: 0 }}>
           <div style={{ width: '80px', height: '80px', borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--border)' }}>
-            <Chessboard position={fen} arePiecesDraggable={false} boardWidth={80} customDarkSquareStyle={{ backgroundColor: '#b58863' }} customLightSquareStyle={{ backgroundColor: '#f0d9b5' }} />
+            <Chessboard 
+              position={fen} 
+              arePiecesDraggable={false} 
+              boardWidth={80} 
+              customDarkSquareStyle={{ backgroundColor: boardColors.dark }} 
+              customLightSquareStyle={{ backgroundColor: boardColors.light }}
+              customPieces={getCustomPieces(pieceTheme)}
+            />
           </div>
         </div>
         <div style={{ flex: 1 }}>
