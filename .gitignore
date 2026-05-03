@@ -1,6 +1,6 @@
-.vercel
-.next
-node_modules
+﻿.vercel/
+.next/
+node_modules/
 scripts/*.csv
 app/puzzles/treeData.json
 .env.local
