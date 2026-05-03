@@ -92,8 +92,20 @@ export default function ShortsPage() {
       <Script src="https://www.tiktok.com/embed.js" strategy="lazyOnload" />
       <div className="min-h-screen bg-black pt-[100px] flex items-center justify-center overflow-hidden">
         <style jsx global>{`
-          .tiktok-embed { margin: 0 !important; border: none !important; width: 100% !important; height: 100% !important; display: flex; align-items: center; justify-content: center; }
-          .tiktok-embed iframe { border-radius: 16px !important; }
+          .tiktok-embed { 
+            margin: 0 !important; 
+            border: none !important; 
+            width: 100% !important; 
+            height: 100% !important; 
+            display: flex; 
+            align-items: center; 
+            justify-content: center; 
+            background: black !important;
+          }
+          .tiktok-embed iframe { 
+            border-radius: 16px !important; 
+            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+          }
         `}</style>
 
         <div className="relative w-full h-full sm:h-[95vh] sm:aspect-[9/16] bg-black sm:rounded-2xl overflow-hidden shadow-2xl flex">

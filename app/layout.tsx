@@ -50,7 +50,7 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body className="animated-gradient min-h-screen">
+      <body className="bg-[#080808] min-h-screen">
         <ThemeProvider>
           <ToastProvider>
             <Navbar />
