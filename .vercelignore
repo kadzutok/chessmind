@@ -13,8 +13,6 @@ tsconfig.tsbuildinfo
 scripts/*.csv
 temp_pieces/
 !public/players/.gitkeep
-public/pieces/*
-!public/pieces/.gitkeep
 *.log
 .DS_Store
 Thumbs.db
